@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vericite-rag"
+version = "0.1.0"
+description = "Hybrid RAG engine with SQLite FTS5 + dense retrieval, RRF reranking, span-level citation provenance, calibrated abstention, and CI evaluation gate."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "VeriCite RAG Contributors" }
+]
+keywords = ["rag", "hybrid-search", "sqlite-fts5", "citation-verification", "provenance", "eval-gate"]
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "pydantic>=2.9.0",
+  "numpy>=1.26.0",
+  "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "ruff>=0.7.0",
+]
+
+[project.scripts]
+vericite-rag = "vericite_rag.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vericite_rag"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
