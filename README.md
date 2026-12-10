@@ -1,5 +1,9 @@
 # VeriCite RAG
 
+[![CI](https://github.com/mehtama1234/vericite-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/mehtama1234/vericite-rag/actions/workflows/ci.yml)
+
+[Portfolio Hub](https://mehtama1234.github.io/ai-engineering-portfolio/) · [Flagship Showcase](https://mehtama1234.github.io/ai-engineering-portfolio/flagships.html) · [12-Slide Deck](https://mehtama1234.github.io/ai-engineering-portfolio/deck.html) · [1-Page Brief](https://mehtama1234.github.io/ai-engineering-portfolio/one-pager.html) · [Live Production Mesh](https://github.com/mehtama1234/ai-platform-mesh)
+
 Hybrid Retrieval-Augmented Generation engine combining **SQLite FTS5 BM25** lexical search, **dense cosine vector retrieval** (TF-IDF/SVD + signed feature hashing, with pluggable OpenAI embeddings), **Reciprocal Rank Fusion (RRF)**, cross-feature reranking, **exact character-offset span provenance**, **sentence-level claim-to-span citation verification**, **calibrated abstention**, and a **CI evaluation gate**.
 
 ## Architecture
