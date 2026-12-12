@@ -26,6 +26,9 @@ dev = [
   "pytest>=8.3.0",
   "ruff>=0.7.0",
 ]
+e2e = [
+  "playwright>=1.45.0",
+]
 
 [project.scripts]
 vericite-rag = "vericite_rag.cli:main"
