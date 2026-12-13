@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VeriCite RAG — Signal-Desk Provenance Workbench</title>
+<meta name="description" content="Hybrid RAG workbench: SQLite FTS5 BM25 plus dense retrieval, span-level citation provenance and abstention, wired to the live VeriCite API.">
+<link rel="preload" href="/static/fonts/fraunces-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/inter-tight-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="#home">Veri<i>Cite</i></a>
+  <span class="status" id="health" role="status" aria-live="polite"><span class="dot"></span><span id="healthText">checking /health…</span></span>
+  <button class="btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+  <nav class="links" id="nav" aria-label="Pages">
+    <a href="#home">Home</a><a href="#how">How it works</a><a href="#evidence">Evidence</a><a href="#app">Workbench</a><a href="#deck">Deck</a><a href="#test">Test</a>
+  </nav>
+</div></header>
+<div class="tag" aria-label="prototype version 2">prototype · v2</div>
+
+<main id="main" tabindex="-1">
+
+<section data-page="home" class="wrap" hidden>
+  <div class="hero">
+    <div class="h-title">
+      <h1>Answers that point to the exact characters, <i>or no answer at all.</i></h1>
+      <p class="lead">VeriCite fuses SQLite FTS5 BM25 with dense cosine retrieval, then checks every sentence of its answer against a character span in the source. When the evidence is thin, it abstains.</p>
+    </div>
+    <div class="h-ctl">
+      <div class="toggle" role="group" aria-label="Verdict shown on the model">
+        <button id="tAns" type="button" aria-pressed="true">Answers</button><button id="tAbs" type="button" aria-pressed="false">Abstains</button>
+      </div>
+      <dl class="readout" id="readout" aria-live="polite"></dl>
+      <div class="tb" aria-label="Title block"><div><b>DWG</b><span>VCR-001</span></div><div><b>REV</b><span>B</span></div><div><b>SCALE</b><span>NTS</span></div><div><b>STATUS</b><span>LIVE API</span></div></div>
+    </div>
+    <div class="h-fig">
+      <div class="fig" id="modelFig"></div>
+      <p class="cap">FIG. 1 — VeriCite pipeline as a bench model, corpus to verdict. Generic; not to scale. Rust: CitationVerifier, the part that can say no.</p>
+    </div>
+    <div class="h-leg"><ol class="legend" id="legend"></ol></div>
+  </div>
+</section>
+
+<section data-page="how" class="wrap" hidden>
+  <h2>Five stations, <i>one refusal point.</i></h2>
+  <p class="lead">Each station below is one module in <code>src/vericite_rag/</code>. Constants are quoted from the code, with the line they live on.</p>
+  <div class="steps" id="steps"></div>
+  <p class="cap">FIG. 2 — Each station drawn as its part from FIG. 1. Generic; not to scale. Rust: station 05, the verifier.</p>
+</section>
+
+<section data-page="evidence" class="wrap" hidden>
+  <h2>Every number, <i>with the line it came from.</i></h2>
+  <p class="lead">Solid underline: quoted from the repo. Live column: measured just now by this server's <code>GET /v1/eval</code>, the same 24-case gate CI runs. Hatched “—”: no source exists.</p>
+  <div class="row" style="margin-top:20px"><button class="btn solid" id="runEval" type="button">Run eval gate now</button><span class="fieldnote" id="evalNote" role="status" aria-live="polite">Not run yet · GET /v1/eval takes a few seconds</span></div>
+  <div class="scroll" style="margin-top:16px"><table class="stack" id="evTable"><thead><tr><th>Figure</th><th>README / code</th><th>Live</th><th>Gate</th><th>Evidence</th><th>Source</th></tr></thead><tbody></tbody></table></div>
+  <h2 style="margin-top:48px;font-size:32px">Claim vs code: <i>no open mismatches.</i></h2>
+  <p class="lead">Three README claims overstated the code. The README now matches; the code behaviour is unchanged.</p>
+  <h3 style="margin-top:20px">Corrected</h3>
+  <div class="grid2" id="catches" style="margin-top:8px"></div>
+</section>
+
+<section data-page="app" class="wrap" hidden>
+  <div class="row" style="justify-content:space-between">
+    <h2 style="font-size:clamp(28px,3vw,38px)">Query workbench</h2>
+    <span class="fieldnote">POST /v1/query · answer_and_verify</span>
+  </div>
+  <div class="app">
+    <div>
+      <form class="panel" id="qform" novalidate>
+        <label for="q">Question</label>
+        <textarea id="q" rows="3" placeholder="Ask the indexed corpus…" maxlength="2000"></textarea>
+        <div class="row" style="margin-top:12px">
+          <div style="flex:1"><label for="topk">top_k</label><input id="topk" type="number" value="5" min="1" max="20" step="1"></div>
+          <div style="flex:1"><label for="thr">abstain below</label><input id="thr" type="number" value="0.32" min="0" max="1" step="0.01"></div>
+        </div>
+        <div style="margin-top:12px"><label for="mode">mode</label><select id="mode"><option value="local">local</option><option value="live-api">live-api (needs server key)</option></select></div>
+        <p class="fieldnote">Defaults from models.py:73–75</p>
+        <div class="row" style="margin-top:14px"><button class="btn solid" type="submit" id="run">Run query</button></div>
+        <div class="presets"><span class="small mono muted">README examples</span>
+          <button type="button" class="btn" data-p="0">What is the sign convention of SQLite FTS5 bm25() scores?</button>
+          <button type="button" class="btn" data-p="1">What is the Basel III minimum CET1 capital ratio?</button>
+        </div>
+      </form>
+      <details class="panel" style="margin-top:16px">
+        <summary>Add a document · POST /v1/ingest</summary>
+        <form id="iform" novalidate>
+          <label for="docId">doc_id</label><input id="docId" type="text" maxlength="200" autocomplete="off">
+          <label for="docTitle" style="margin-top:10px">title (optional)</label><input id="docTitle" type="text" autocomplete="off">
+          <label for="docContent" style="margin-top:10px">Markdown content</label><textarea id="docContent" rows="6"></textarea>
+          <div class="row" style="margin-top:12px"><button class="btn solid" type="submit" id="ingestBtn">Ingest</button></div>
+          <p class="fieldnote" id="ingestOut" role="status" aria-live="polite">Indexes into this server's database.</p>
+        </form>
+      </details>
+    </div>
+    <div class="panel" id="out" aria-live="polite" style="min-height:420px"></div>
+  </div>
+</section>
+
+<section data-page="deck" class="wrap" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:14px"><h2 style="font-size:32px">Deck</h2>
+    <div class="row"><span class="mono small" id="dn" aria-live="polite">1 / 5</span><button class="btn" id="dPrev" type="button" aria-label="Previous slide">←</button><button class="btn" id="dNext" type="button" aria-label="Next slide">→</button></div></div>
+  <div class="deck" id="deck" tabindex="0" aria-label="Slides, use left and right arrow keys"></div>
+  <p class="cap">Arrow keys move between slides.</p>
+</section>
+
+<section data-page="test" class="wrap" hidden>
+  <h2>Five tasks, <i>no help.</i></h2>
+  <p class="lead">Try each task in the workbench, then type what you found. Answers are checked against what this page last received from the API; nothing is sent.</p>
+  <form id="tests" novalidate></form>
+  <p class="mono small" id="score" aria-live="polite"></p>
+  <p class="src">prototype · nothing sent</p>
+</section>
+
+<section data-page="404" class="wrap" hidden>
+  <h2>No drawing <i>on this sheet.</i></h2>
+  <p class="lead">The page you asked for isn't in this set. There are six: <a href="#home">home</a>, <a href="#how">how it works</a>, <a href="#evidence">evidence</a>, <a href="#app">workbench</a>, <a href="#deck">deck</a>, <a href="#test">test</a>.</p>
+</section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

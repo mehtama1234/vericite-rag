@@ -4,7 +4,7 @@
 
 [Portfolio Hub](https://mehtama1234.github.io/ai-engineering-portfolio/) · [Flagship Showcase](https://mehtama1234.github.io/ai-engineering-portfolio/flagships.html) · [12-Slide Deck](https://mehtama1234.github.io/ai-engineering-portfolio/deck.html) · [1-Page Brief](https://mehtama1234.github.io/ai-engineering-portfolio/one-pager.html) · [Live Production Mesh](https://github.com/mehtama1234/ai-platform-mesh)
 
-Hybrid Retrieval-Augmented Generation engine combining **SQLite FTS5 BM25** lexical search, **dense cosine vector retrieval** (TF-IDF/SVD + signed feature hashing, with pluggable OpenAI embeddings), **Reciprocal Rank Fusion (RRF)**, cross-feature reranking, **exact character-offset span provenance**, **sentence-level claim-to-span citation verification**, **calibrated abstention**, and a **CI evaluation gate**.
+Hybrid Retrieval-Augmented Generation engine combining **SQLite FTS5 BM25** lexical search, **dense cosine vector retrieval** (TF-IDF/SVD + signed feature hashing, with pluggable OpenAI embeddings), **Reciprocal Rank Fusion (RRF)**, cross-feature reranking, **exact character-offset span provenance**, **sentence-level claim-to-span citation verification**, **threshold-based abstention** (fixed, hand-set grounding weights; not statistically calibrated), and a **CI evaluation gate**.
 
 ## Architecture
 
@@ -25,7 +25,7 @@ Markdown Corpus (12 engineering & AI standards docs)
         │
         ▼
   CitationVerifier
-  ├── Grounding calibration ──► ABSTAINED: insufficient grounded evidence
+  ├── Grounding confidence < threshold ──► ABSTAINED: insufficient grounded evidence
   └── Claim-to-span alignment ──► exact sub-span offsets + SHA-256 verification
 ```
 
@@ -34,14 +34,14 @@ Markdown Corpus (12 engineering & AI standards docs)
 - [`chunker.py`](src/vericite_rag/chunker.py): Heading-aware semantic/sliding-window chunker maintaining hierarchical section breadcrumbs (`H1 > H2 > H3`) and guaranteeing `source[start_char:end_char] == chunk.text` with SHA-256 digests.
 - [`embeddings.py`](src/vericite_rag/embeddings.py): Zero-network `LocalHybridEmbedder` (256-dim signed feature hashing + corpus-fitted Truncated SVD via NumPy, persisted in SQLite `index_meta`) plus optional `OpenAIEmbedder`.
 - [`index.py`](src/vericite_rag/index.py): Persistent SQLite store with real **FTS5** virtual table (`chunks_fts`), query sanitizer, dense cosine search, RRF (`1 / (60 + rank)`), and cross-feature reranker.
-- [`verifier.py`](src/vericite_rag/verifier.py): Atomic claim extractor, claim-to-span citation verifier, calibrated abstention detector, and local / `--mode live-api` (`OPENAI_API_KEY`) answer synthesizer.
-- [`eval_gate.py`](src/vericite_rag/eval_gate.py): 24-query locked holdout suite across lexical, semantic, multi-hop, and unanswerable categories; exits non-zero on metric regression for CI enforcement.
+- [`verifier.py`](src/vericite_rag/verifier.py): Atomic claim extractor, claim-to-span citation verifier, threshold-based abstention detector (hand-set weights), and local / `--mode live-api` (`OPENAI_API_KEY`) answer synthesizer.
+- [`eval_gate.py`](src/vericite_rag/eval_gate.py): 24-query fixed evaluation suite across lexical, semantic, multi-hop, and unanswerable categories (not an independent holdout: the local embedder's hand-written concept map in `embeddings.py` shares vocabulary with some of these queries); exits non-zero on metric regression for CI enforcement.
 - [`api.py`](src/vericite_rag/api.py): FastAPI service (`GET /health`, `POST /v1/ingest`, `POST /v1/query`, `GET /v1/eval`) and a zero-CDN **Signal-Desk** interactive RAG & Citation Provenance workbench at `GET /`.
 - [`cli.py`](src/vericite_rag/cli.py): Command-line interface (`index`, `query`, `eval-gate`, `serve`).
 
 ## Measured Evaluation Gate Results
 
-Measured with `vericite-rag eval-gate --corpus corpus` (`mode=local`, 12 indexed documents / 69 chunks, 24 locked holdout queries: 18 answerable + 6 unanswerable):
+Measured with `vericite-rag eval-gate --corpus corpus` (`mode=local`, 12 indexed documents / 69 chunks, 24 fixed evaluation queries: 18 answerable + 6 unanswerable; semantic scores may be optimistic because the local embedder's concept map overlaps this suite's vocabulary):
 
 | Metric | Measured | Gate Threshold | Status |
 | :--- | ---: | ---: | :---: |
@@ -80,7 +80,7 @@ vericite-rag index --corpus corpus --db vericite.sqlite
 # Run a grounded query with exact span provenance
 vericite-rag query "What is the sign convention of SQLite FTS5 bm25() scores?" --db vericite.sqlite
 
-# Test calibrated abstention on an out-of-corpus query
+# Test threshold-based abstention on an out-of-corpus query
 vericite-rag query "What is the Basel III minimum CET1 capital ratio?" --db vericite.sqlite
 
 # Run the locked CI evaluation gate (exits 1 on regression)
@@ -101,8 +101,8 @@ Open `http://127.0.0.1:8000/` for the zero-CDN interactive workbench, or call th
 
 - `GET /health` — index document/chunk counts, FTS5 readiness, embedder info
 - `POST /v1/ingest` — ingest a markdown document (`{"doc_id", "title?", "content"}`)
-- `POST /v1/query` — grounded RAG query with verified claim spans (`{"query", "top_k", "abstention_threshold", "mode"}`)
-- `GET /v1/eval` — execute the 24-query locked holdout eval gate
+- `POST /v1/query` — grounded RAG query with verified claim spans (`{"query", "top_k", "abstention_threshold", "mode"}`); an abstained response makes no claims and currently reports `citation_precision` as `1.0`
+- `GET /v1/eval` — execute the 24-query evaluation gate
 
 ### Run Tests
 
