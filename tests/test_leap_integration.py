@@ -441,6 +441,19 @@ def test_api_pure_asgi_fallback_middleware_when_pyyaml_absent(
     # Also test env-var auto-wiring fallback when VERICITE_TRUST_MIDDLEWARE=1
     monkeypatch.setenv("VERICITE_TRUST_MIDDLEWARE", "1")
     monkeypatch.delenv("SEMANTIC_TRUST_PLANE_REPO", raising=False)
+    # Seed a clean, attested sibling repo so this check does not depend on a real
+    # `semantic-trust-plane` checkout existing next to this repo (absent in CI).
+    sibling_root = tmp_path / "clean_stp_repo"
+    _seed_sample_okf_repo(sibling_root)
+    monkeypatch.setattr(
+        "vericite_rag.api.resolve_semantic_trust_plane",
+        lambda repo_root=sibling_root: {
+            "resolved": True,
+            "mode": "local",
+            "repo_root": repo_root,
+            "remote_url": None,
+        },
+    )
     sibling_app = create_app(db_path=":memory:", embedder_provider="local", okf_dir=okf_dir)
     sibling_client = TestClient(sibling_app)
     sibling_ok = sibling_client.get("/v1/okf/parity")
