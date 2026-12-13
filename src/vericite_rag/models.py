@@ -88,6 +88,7 @@ class QueryResponse(BaseModel):
     retrieved: list[RetrievedChunk] = Field(default_factory=list)
     latency_ms: float = 0.0
     mode: str = "local"
+    okf_sha256: str | None = None
 
 
 class IngestRequest(BaseModel):
