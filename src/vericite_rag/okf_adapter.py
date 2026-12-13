@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import os
 import sys
 from dataclasses import asdict, dataclass
@@ -17,6 +18,8 @@ from typing import Any
 
 from vericite_rag.chunker import compute_sha256
 from vericite_rag.index import HybridIndex
+
+FIXTURE_SCHEMA = "semantic-trust-plane.knowledge-fixture.v1"
 
 
 def resolve_semantic_trust_plane(repo_root: Path | str | None = None) -> dict[str, Any]:
@@ -73,6 +76,24 @@ def _resolve_okf_dir(okf_dir: str | Path) -> Path:
     return path
 
 
+def _resolve_fixtures_dir(fixtures_dir: str | Path) -> Path:
+    path = Path(fixtures_dir).resolve()
+    if (path / "knowledge_packs").is_dir():
+        return path / "knowledge_packs"
+    if (path / "fixtures" / "knowledge_packs").is_dir():
+        return path / "fixtures" / "knowledge_packs"
+    return path
+
+
+def _normalize_optional_scalar(val: str | None) -> str | None:
+    if val is None:
+        return None
+    cleaned = val.strip()
+    if cleaned.lower() in {"", "null", "none", "~"}:
+        return None
+    return cleaned
+
+
 def _parse_frontmatter_scalars(raw: str) -> dict[str, str]:
     text = raw.replace("\r\n", "\n")
     if not text.startswith("---\n"):
@@ -99,14 +120,32 @@ class IndexedOKFConcept:
     ossie_model: str
     attestation_sha256: str
     chunk_count: int
+    epistemic_class: str = "measured"
+    execution_boundary: str = "read_only"
+    source_repo: str | None = None
+
+
+@dataclass(frozen=True)
+class IndexedFixtureDocument:
+    doc_id: str
+    title: str
+    doc_sha256: str
+    concept_id: str
+    source_repo: str | None = None
+    epistemic_class: str = "measured"
+    execution_boundary: str = "read_only"
+    section: str = ""
+    chunk_count: int = 0
+    fixture_file: str = ""
 
 
 class OKFCorpusAdapter:
-    """Ingests OKF Markdown policy directories into a VeriCite HybridIndex."""
+    """Ingests OKF Markdown policy directories and knowledge fixtures into a HybridIndex."""
 
     def __init__(self, index: HybridIndex) -> None:
         self.index = index
         self.manifest: dict[str, IndexedOKFConcept] = {}
+        self.fixture_manifest: dict[str, IndexedFixtureDocument] = {}
 
     def ingest_okf_directory(self, okf_dir: str | Path) -> list[IndexedOKFConcept]:
         target_dir = _resolve_okf_dir(okf_dir)
@@ -117,6 +156,13 @@ class OKFCorpusAdapter:
             meta = _parse_frontmatter_scalars(raw)
             concept_id = meta.get("id") or md_path.stem
             title = meta.get("title") or concept_id
+            epistemic_class = _normalize_optional_scalar(meta.get("epistemic_class")) or "measured"
+            execution_boundary = (
+                _normalize_optional_scalar(meta.get("execution_boundary"))
+                or _normalize_optional_scalar(meta.get("action_boundary"))
+                or "read_only"
+            )
+            source_repo = _normalize_optional_scalar(meta.get("source_repo"))
             doc_sha = compute_sha256(raw)
             is_last = idx == len(files) - 1
             _, chunks, stored_sha = self.index.ingest_document(
@@ -133,10 +179,150 @@ class OKFCorpusAdapter:
                 ossie_model=meta.get("ossie_model", ""),
                 attestation_sha256=meta.get("attestation_sha256", ""),
                 chunk_count=len(chunks),
+                epistemic_class=epistemic_class,
+                execution_boundary=execution_boundary,
+                source_repo=source_repo,
             )
             self.manifest[concept_id] = rec
             ingested.append(rec)
         return ingested
+
+    def ingest_knowledge_fixtures(self, fixtures_dir: str | Path) -> dict[str, Any]:
+        """Ingest `semantic-trust-plane.knowledge-fixture.v1` JSON packs into HybridIndex."""
+        target_dir = _resolve_fixtures_dir(fixtures_dir)
+        files = sorted(target_dir.rglob("*.json")) if target_dir.exists() else []
+
+        pending_docs: list[dict[str, Any]] = []
+        for json_path in files:
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise TypeError(f"Fixture JSON root must be an object: {json_path}")
+            schema = payload.get("schema")
+            if schema != FIXTURE_SCHEMA:
+                raise ValueError(
+                    f"Unsupported fixture schema in {json_path}: "
+                    f"expected {FIXTURE_SCHEMA!r}, got {schema!r}"
+                )
+
+            pack_source_repo = _normalize_optional_scalar(
+                str(payload["source_repo"]) if payload.get("source_repo") is not None else None
+            )
+            pack_concept_id = str(payload.get("concept_id") or "")
+            pack_epistemic = (
+                _normalize_optional_scalar(
+                    str(payload["epistemic_class"])
+                    if payload.get("epistemic_class") is not None
+                    else None
+                )
+                or "measured"
+            )
+            pack_exec_boundary = (
+                _normalize_optional_scalar(
+                    str(payload["execution_boundary"])
+                    if payload.get("execution_boundary") is not None
+                    else None
+                )
+                or "read_only"
+            )
+
+            raw_docs = payload.get("documents", [])
+            if not isinstance(raw_docs, list):
+                raise TypeError(f"Fixture 'documents' must be a list in {json_path}")
+
+            for doc in raw_docs:
+                if not isinstance(doc, dict):
+                    raise TypeError(f"Fixture document entry must be an object in {json_path}")
+                doc_id = str(doc.get("doc_id") or "").strip()
+                if not doc_id:
+                    raise ValueError(f"Fixture document missing 'doc_id' in {json_path}")
+                if "content" not in doc or doc["content"] is None:
+                    raise ValueError(f"Fixture document '{doc_id}' missing 'content' in {json_path}")
+
+                normalized_content = str(doc["content"]).replace("\r\n", "\n")
+                expected_sha = str(doc.get("doc_sha256") or "").strip().lower()
+                actual_sha = compute_sha256(normalized_content)
+                if not expected_sha or actual_sha != expected_sha:
+                    raise ValueError(
+                        f"DRIFT_BLOCKED: Fixture document '{doc_id}' SHA-256 mismatch "
+                        f"(expected={expected_sha[:12]}, actual={actual_sha[:12]})"
+                    )
+
+                doc_source_repo = _normalize_optional_scalar(
+                    str(doc["source_repo"]) if doc.get("source_repo") is not None else None
+                ) or pack_source_repo
+                doc_concept_id = str(doc.get("concept_id") or pack_concept_id)
+                doc_epistemic = (
+                    _normalize_optional_scalar(
+                        str(doc["epistemic_class"])
+                        if doc.get("epistemic_class") is not None
+                        else None
+                    )
+                    or pack_epistemic
+                )
+                doc_exec_boundary = (
+                    _normalize_optional_scalar(
+                        str(doc["execution_boundary"])
+                        if doc.get("execution_boundary") is not None
+                        else None
+                    )
+                    or pack_exec_boundary
+                )
+
+                pending_docs.append(
+                    {
+                        "doc_id": doc_id,
+                        "title": str(doc.get("title") or doc_id),
+                        "content": normalized_content,
+                        "doc_sha256": expected_sha,
+                        "concept_id": doc_concept_id,
+                        "source_repo": doc_source_repo,
+                        "epistemic_class": doc_epistemic,
+                        "execution_boundary": doc_exec_boundary,
+                        "section": str(doc.get("section") or ""),
+                        "fixture_file": json_path.name,
+                    }
+                )
+
+        ingested_records: list[IndexedFixtureDocument] = []
+        total_chunks = 0
+        total_docs = len(pending_docs)
+        for idx, item in enumerate(pending_docs):
+            is_last = idx == total_docs - 1
+            resolved_title, chunks, stored_sha = self.index.ingest_document(
+                doc_id=item["doc_id"],
+                content=item["content"],
+                title=item["title"],
+                rebuild_vectors=is_last,
+            )
+            assert stored_sha == item["doc_sha256"]
+            total_chunks += len(chunks)
+            rec = IndexedFixtureDocument(
+                doc_id=item["doc_id"],
+                title=resolved_title,
+                doc_sha256=stored_sha,
+                concept_id=item["concept_id"],
+                source_repo=item["source_repo"],
+                epistemic_class=item["epistemic_class"],
+                execution_boundary=item["execution_boundary"],
+                section=item["section"],
+                chunk_count=len(chunks),
+                fixture_file=item["fixture_file"],
+            )
+            self.fixture_manifest[rec.doc_id] = rec
+            ingested_records.append(rec)
+
+        return {
+            "fixtures_dir": str(target_dir),
+            "files_ingested": len(files),
+            "documents_ingested": len(ingested_records),
+            "chunks_indexed": total_chunks,
+            "doc_sha256": {r.doc_id: r.doc_sha256 for r in ingested_records},
+            "epistemic_classes": {r.doc_id: r.epistemic_class for r in ingested_records},
+            "execution_boundaries": {r.doc_id: r.execution_boundary for r in ingested_records},
+            "source_repos": {r.doc_id: r.source_repo for r in ingested_records},
+            "concepts": {r.doc_id: r.concept_id for r in ingested_records},
+            "documents": [asdict(r) for r in ingested_records],
+        }
 
     def verify_corpus_parity(self, okf_dir: str | Path) -> dict[str, Any]:
         """Compare indexed `documents.sha256` against live `okf/**/*.md` files."""
@@ -144,11 +330,23 @@ class OKFCorpusAdapter:
         files = sorted(target_dir.rglob("*.md")) if target_dir.exists() else []
 
         live_concepts: dict[str, str] = {}
+        epistemic_classes: dict[str, str] = {}
+        execution_boundaries: dict[str, str] = {}
+        source_repos: dict[str, str | None] = {}
         for md_path in files:
             raw = md_path.read_text(encoding="utf-8").replace("\r\n", "\n")
             meta = _parse_frontmatter_scalars(raw)
             concept_id = meta.get("id") or md_path.stem
             live_concepts[concept_id] = compute_sha256(raw)
+            epistemic_classes[concept_id] = (
+                _normalize_optional_scalar(meta.get("epistemic_class")) or "measured"
+            )
+            execution_boundaries[concept_id] = (
+                _normalize_optional_scalar(meta.get("execution_boundary"))
+                or _normalize_optional_scalar(meta.get("action_boundary"))
+                or "read_only"
+            )
+            source_repos[concept_id] = _normalize_optional_scalar(meta.get("source_repo"))
 
         rows = self.index.conn.execute("SELECT doc_id, sha256 FROM documents").fetchall()
         indexed_docs: dict[str, str] = {str(r["doc_id"]): str(r["sha256"]) for r in rows}
@@ -171,6 +369,9 @@ class OKFCorpusAdapter:
                         "issue_type": "abstention",
                         "expected_okf_sha256": live_sha,
                         "actual_okf_sha256": None,
+                        "epistemic_class": epistemic_classes[concept_id],
+                        "execution_boundary": execution_boundaries[concept_id],
+                        "source_repo": source_repos[concept_id],
                         "detail": (
                             f"OKF concept '{concept_id}' exists on disk ({live_sha[:12]}) "
                             "but is missing from VeriCite RAG index."
@@ -186,6 +387,9 @@ class OKFCorpusAdapter:
                         "issue_type": "drift",
                         "expected_okf_sha256": live_sha,
                         "actual_okf_sha256": indexed_sha,
+                        "epistemic_class": epistemic_classes[concept_id],
+                        "execution_boundary": execution_boundaries[concept_id],
+                        "source_repo": source_repos[concept_id],
                         "detail": (
                             f"Indexed doc_sha256 ({indexed_sha[:12]}) diverges from live OKF "
                             f"file ({live_sha[:12]}) for '{concept_id}'."
@@ -205,6 +409,9 @@ class OKFCorpusAdapter:
             "indexed_manifest": {
                 cid: indexed_docs[cid] for cid in live_concepts if cid in indexed_docs
             },
+            "epistemic_classes": epistemic_classes,
+            "execution_boundaries": execution_boundaries,
+            "source_repos": source_repos,
         }
 
     def sync_okf_directory(self, okf_dir: str | Path) -> dict[str, Any]:
@@ -221,7 +428,38 @@ class OKFCorpusAdapter:
             "okf_dir": str(target_dir),
             "manifest": manifest_map,
             "doc_sha256": dict(manifest_map),
+            "epistemic_classes": {r.concept_id: r.epistemic_class for r in records},
+            "execution_boundaries": {r.concept_id: r.execution_boundary for r in records},
+            "source_repos": {r.concept_id: r.source_repo for r in records},
             "concepts": [asdict(r) for r in records],
+        }
+
+    def get_manifest(self) -> dict[str, Any]:
+        """Return the indexed OKF SHA-256, epistemic, and `source_repo` manifest."""
+        concepts_list = [asdict(r) for r in self.manifest.values()]
+        fixtures_list = [asdict(r) for r in self.fixture_manifest.values()]
+        sha_map = {r.concept_id: r.okf_sha256 for r in self.manifest.values()}
+        return {
+            "count": len(concepts_list),
+            "fixture_count": len(fixtures_list),
+            "manifest": sha_map,
+            "doc_sha256": dict(sha_map),
+            "epistemic_classes": {r.concept_id: r.epistemic_class for r in self.manifest.values()},
+            "execution_boundaries": {
+                r.concept_id: r.execution_boundary for r in self.manifest.values()
+            },
+            "source_repos": {r.concept_id: r.source_repo for r in self.manifest.values()},
+            "concepts": concepts_list,
+            "fixtures": fixtures_list,
+            "fixture_doc_sha256": {
+                r.doc_id: r.doc_sha256 for r in self.fixture_manifest.values()
+            },
+            "fixture_epistemic_classes": {
+                r.doc_id: r.epistemic_class for r in self.fixture_manifest.values()
+            },
+            "fixture_source_repos": {
+                r.doc_id: r.source_repo for r in self.fixture_manifest.values()
+            },
         }
 
 

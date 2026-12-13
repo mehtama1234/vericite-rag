@@ -573,11 +573,13 @@ def create_app(
     embedder_provider: str = "local",
     trust_middleware: Any = None,
     okf_dir: str | Path | None = None,
+    fixtures_dir: str | Path | None = None,
 ) -> FastAPI:
     """Create and configure the VeriCite RAG FastAPI application."""
     resolved_db = db_path or os.getenv("VERICITE_DB_PATH", ":memory:")
     resolved_corpus = corpus_dir or os.getenv("VERICITE_CORPUS_DIR")
     resolved_okf = okf_dir or os.getenv("VERICITE_OKF_DIR")
+    resolved_fixtures = fixtures_dir or os.getenv("VERICITE_FIXTURES_DIR")
 
     index = HybridIndex(db_path=resolved_db, embedder_provider=embedder_provider)
     if index.stats()["chunks"] == 0:
@@ -590,6 +592,10 @@ def create_app(
         okf_path = Path(resolved_okf)
         if okf_path.exists() and okf_path.is_dir():
             okf_adapter.ingest_okf_directory(okf_path)
+    if resolved_fixtures:
+        fixtures_path = Path(resolved_fixtures)
+        if fixtures_path.exists() and fixtures_path.is_dir():
+            okf_adapter.ingest_knowledge_fixtures(fixtures_path)
 
     verifier = CitationVerifier(index, okf_adapter=okf_adapter)
 
@@ -712,6 +718,17 @@ def create_app(
     def okf_parity(okf_dir: str | None = None) -> dict[str, Any]:
         target = _resolve_target_okf_dir(okf_dir)
         return okf_adapter.verify_corpus_parity(target)
+
+    @app.get("/v1/okf/manifest")
+    def okf_manifest(okf_dir: str | None = None) -> dict[str, Any]:
+        if okf_dir is not None:
+            target = _resolve_target_okf_dir(okf_dir)
+            if not okf_adapter.manifest or app.state.okf_dir != str(target):
+                app.state.okf_dir = str(target)
+                okf_adapter.sync_okf_directory(target)
+        manifest = okf_adapter.get_manifest()
+        manifest["okf_dir"] = app.state.okf_dir
+        return manifest
 
     @app.get("/v1/eval", response_model=EvalReport)
     def evaluate() -> EvalReport:
