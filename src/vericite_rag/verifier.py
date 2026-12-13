@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from typing import Any
 
 import httpx
 import numpy as np
@@ -75,8 +76,40 @@ def _split_chunk_sentences(chunk_text: str) -> list[tuple[str, int, int]]:
 class CitationVerifier:
     """Aligns answer claims to exact source character spans and enforces calibrated abstention."""
 
-    def __init__(self, index: HybridIndex) -> None:
+    def __init__(self, index: HybridIndex, okf_adapter: Any | None = None) -> None:
         self.index = index
+        self.okf_adapter = okf_adapter
+
+    def _resolve_cited_okf_sha256(self, verifications: list[ClaimVerification]) -> str | None:
+        """Resolve document-level OKF SHA-256 from OKFCorpusAdapter.manifest / documents.sha256."""
+        seen: set[str] = set()
+        cited_doc_ids: list[str] = []
+        for v in verifications:
+            if v.supported and v.provenance is not None and v.provenance.doc_id not in seen:
+                seen.add(v.provenance.doc_id)
+                cited_doc_ids.append(v.provenance.doc_id)
+
+        for doc_id in cited_doc_ids:
+            if self.okf_adapter is not None and doc_id in getattr(self.okf_adapter, "manifest", {}):
+                return str(self.okf_adapter.manifest[doc_id].okf_sha256)
+
+            row = self.index.conn.execute(
+                "SELECT sha256, content FROM documents WHERE doc_id = ?",
+                (doc_id,),
+            ).fetchone()
+            if row is None:
+                continue
+            content = str(row["content"])
+            header = content.replace("\r\n", "\n")[:2000]
+            is_okf = doc_id.startswith("concept.") or (
+                header.startswith("---\n")
+                and "ossie_model:" in header
+                and "attestation_sha256:" in header
+            )
+            if is_okf:
+                return str(row["sha256"])
+
+        return None
 
     def _cosine(self, a: str, b: str) -> float:
         va = self.index.embedder.embed_query(a)
@@ -410,6 +443,7 @@ class CitationVerifier:
             )
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        okf_sha256 = self._resolve_cited_okf_sha256(verifications)
         return QueryResponse(
             query=query,
             answer=draft_answer,
@@ -421,4 +455,5 @@ class CitationVerifier:
             retrieved=retrieved,
             latency_ms=latency_ms,
             mode=mode,
+            okf_sha256=okf_sha256,
         )
