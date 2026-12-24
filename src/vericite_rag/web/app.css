@@ -1,4 +1,4 @@
-/* VeriCite workbench, Sense-to-Silicon drawing style. Fonts are self-hosted (SIL OFL, see fonts/). */
+/* VeriCite workbench, drawing style. Fonts are self-hosted (SIL OFL, see fonts/). */
 @font-face{font-family:'Fraunces';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/fraunces-latin-400-normal.woff2') format('woff2')}
 @font-face{font-family:'Fraunces';font-style:italic;font-weight:400;font-display:swap;src:url('/static/fonts/fraunces-latin-400-italic.woff2') format('woff2')}
 @font-face{font-family:'Inter Tight';font-style:normal;font-weight:400;font-display:swap;src:url('/static/fonts/inter-tight-latin-400-normal.woff2') format('woff2')}

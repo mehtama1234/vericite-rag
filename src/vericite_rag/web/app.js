@@ -1,4 +1,4 @@
-/* VeriCite workbench UI: S2S drawing style, wired to the live API (/health, /v1/query, /v1/ingest, /v1/eval). */
+/* VeriCite workbench UI: drawing style, wired to the live API (/health, /v1/query, /v1/ingest, /v1/eval). */
 {
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6,7 +6,7 @@ const md = s => esc(s).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '
 const CO = 0.8660254, f1 = v => Math.round(v * 10) / 10;
 let route = 'home';
 
-/* ---------- iso kit (ported from the S2S drawing kit) ---------- */
+/* ---------- iso kit (ported from the drawing kit) ---------- */
 function Iso(ox, oy){
   const S = [];
   const p = (X,Y,Z) => [ox+(X-Y)*CO, oy+(X+Y)*0.5-(Z||0)];
